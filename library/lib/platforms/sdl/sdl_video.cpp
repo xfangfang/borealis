@@ -16,73 +16,40 @@
 
 #include <borealis/core/application.hpp>
 #include <borealis/core/logger.hpp>
+#ifdef __ANDROID__
 #include <borealis/core/thread.hpp>
-#include <borealis/platforms/sdl/sdl_video.hpp>
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
 #endif
+#include <borealis/platforms/sdl/sdl_video.hpp>
+
+#include <cmath>
 #ifdef BOREALIS_USE_OPENGL
 #ifdef __PSV__
-#include <GLES2/gl2.h>
 extern "C"
 {
 #include <gpu_es4/psp2_pvr_hint.h>
 #include <psp2/kernel/modulemgr.h>
 }
-#define NANOVG_GLES2_IMPLEMENTATION
+#include <GLES2/gl2.h>
 #elif defined(PS4)
 #include <orbis/Pigletv2VSH.h>
-#define NANOVG_GLES2_IMPLEMENTATION
 #else
 #include <glad/glad.h>
-#ifdef USE_GLES2
-#define NANOVG_GLES2_IMPLEMENTATION
-#elif USE_GLES3
-#define NANOVG_GLES3_IMPLEMENTATION
-#elif USE_GL2
-#define NANOVG_GL2_IMPLEMENTATION
-#else
-#define NANOVG_GL3_IMPLEMENTATION
 #endif
-#endif
-#include <nanovg_gl.h>
-#elif defined(BOREALIS_USE_D3D11)
-#include <nanovg_d3d11.h>
-
-#include <borealis/platforms/driver/d3d11.hpp>
-std::unique_ptr<brls::D3D11Context> D3D11_CONTEXT;
 #endif
 
 namespace brls
 {
-
-static double scaleFactor = 1.0;
 
 static void sdlWindowFramebufferSizeCallback(SDL_Window* window, int width, int height)
 {
     if (!width || !height)
         return;
 
-    int fWidth, fHeight;
-#ifdef BOREALIS_USE_OPENGL
-    SDL_GL_GetDrawableSize(window, &fWidth, &fHeight);
-    scaleFactor = fWidth * 1.0 / width;
-#if defined(ANDROID)
-    // On Android, doing this is to ensure that glViewport is called from the main thread
-    brls::sync([fWidth, fHeight]()
-        { glViewport(0, 0, fWidth, fHeight); });
-#else
-    glViewport(0, 0, fWidth, fHeight);
-#endif
-#elif defined(BOREALIS_USE_D3D11)
-    fWidth      = width;
-    fHeight     = height;
-    scaleFactor = D3D11_CONTEXT->getScaleFactor();
-    D3D11_CONTEXT->onFramebufferSize(fWidth, fHeight);
-#endif
+    auto* self = static_cast<SDLVideoContext*>(SDL_GetWindowData(window, "brls_video"));
+    if (self)
+        self->onFramebufferResized(width, height);
 
-    Application::onWindowResized(fWidth, fHeight);
+    Application::onWindowResized(width, height);
 
     if (!VideoContext::FULLSCREEN)
     {
@@ -173,9 +140,14 @@ SDLVideoContext::SDLVideoContext(std::string windowTitle, uint32_t windowWidth, 
         return;
     }
 
-    // Create window
+    // OpenGL needs its own context; D3D11 needs none.
+    const RenderAPI api = VideoRender::resolveAPI();
+
     Uint32 windowFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI;
+
 #ifdef BOREALIS_USE_OPENGL
+    if (api == RenderAPI::OPENGL)
+    {
 #ifdef __SWITCH__
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
@@ -238,6 +210,7 @@ SDLVideoContext::SDLVideoContext(std::string windowTitle, uint32_t windowWidth, 
     SDL_SetHint(SDL_HINT_VIDEO_X11_FORCE_EGL, "1");
 #endif
     windowFlags |= SDL_WINDOW_OPENGL;
+    }
 #endif
     if (VideoContext::FULLSCREEN)
     {
@@ -272,66 +245,38 @@ SDLVideoContext::SDLVideoContext(std::string windowTitle, uint32_t windowWidth, 
     {
         fatal("sdl: failed to create window");
     }
+    // Lets the size callback forward resizes to the renderer.
+    SDL_SetWindowData(this->window, "brls_video", this);
 #ifdef BOREALIS_USE_OPENGL
-    // Configure window
-    SDL_GLContext context = SDL_GL_CreateContext(window);
-    SDL_GL_MakeCurrent(window, context);
-#endif
-    SDL_AddEventWatch(sdlWindowEventWatcher, window);
-#ifdef BOREALIS_USE_OPENGL
-#if !defined(__PSV__) && !defined(PS4)
-    // Load OpenGL routines using glad
-    gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress);
-#endif
-
-    Logger::info("sdl: GL Vendor: {}", (const char*)glGetString(GL_VENDOR));
-    Logger::info("sdl: GL Renderer: {}", (const char*)glGetString(GL_RENDERER));
-    Logger::info("sdl: GL Version: {}", (const char*)glGetString(GL_VERSION));
-
-    // Initialize nanovg
-#ifdef __PSV__
-    this->nvgContext = nvgCreateGLES2(0);
-#elif PS4
-    // Same as GLES2, but with pre-compiled shaders, so the flags must be "NVG_STENCIL_STROKES | NVG_ANTIALIAS" now
-    this->nvgContext = nvgCreateGLES2(NVG_STENCIL_STROKES | NVG_ANTIALIAS);
-#elif USE_GLES2
-    this->nvgContext = nvgCreateGLES2(NVG_STENCIL_STROKES | NVG_ANTIALIAS);
-#elif USE_GLES3
-    this->nvgContext = nvgCreateGLES3(NVG_STENCIL_STROKES | NVG_ANTIALIAS);
-#elif USE_GL2
-    this->nvgContext = nvgCreateGL2(NVG_STENCIL_STROKES | NVG_ANTIALIAS);
-#else
-    this->nvgContext = nvgCreateGL3(NVG_STENCIL_STROKES | NVG_ANTIALIAS);
-#endif
-#elif defined(BOREALIS_USE_D3D11)
-    Logger::info("sdl: USE_D3D11");
-    D3D11_CONTEXT    = std::make_unique<D3D11Context>(this->window, windowWidth, windowHeight);
-    this->nvgContext = nvgCreateD3D11(D3D11_CONTEXT->getDevice(), NVG_ANTIALIAS | NVG_STENCIL_STROKES);
-#endif
-    if (!this->nvgContext)
+    if (api == RenderAPI::OPENGL)
     {
-        brls::fatal("sdl: unable to init nanovg");
+        SDL_GLContext context = SDL_GL_CreateContext(window);
+        SDL_GL_MakeCurrent(window, context);
+#if !defined(__PSV__) && !defined(PS4)
+        // Load OpenGL routines using glad
+        gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress);
+#endif
+        Logger::info("sdl: GL Vendor: {}", (const char*)glGetString(GL_VENDOR));
+        Logger::info("sdl: GL Renderer: {}", (const char*)glGetString(GL_RENDERER));
+        Logger::info("sdl: GL Version: {}", (const char*)glGetString(GL_VERSION));
+    }
+#endif // BOREALIS_USE_OPENGL
+
+    int drawableWidth = (int)windowWidth, drawableHeight = (int)windowHeight;
+
+    this->render = VideoRender::create(api, this->window, drawableWidth, drawableHeight);
+    if (!this->render || !this->render->getNVGContext())
+    {
+        fatal("sdl: unable to initialize the NanoVG graphics context");
     }
 
-    setSwapInterval(VideoContext::swapInterval);
+    SDL_AddEventWatch(sdlWindowEventWatcher, window);
+    this->setSwapInterval(VideoContext::swapInterval);
 
-    // Setup window state
     int width, height;
     SDL_GetWindowSize(window, &width, &height);
-
-    int fWidth, fHeight;
-#ifdef BOREALIS_USE_OPENGL
-    SDL_GL_GetDrawableSize(window, &fWidth, &fHeight);
-    scaleFactor = fWidth * 1.0 / width;
-    Application::setWindowSize(fWidth, fHeight);
-    glViewport(0, 0, fWidth, fHeight);
-#elif defined(BOREALIS_USE_D3D11)
-    scaleFactor      = D3D11_CONTEXT->getScaleFactor();
-    fWidth           = width;
-    fHeight          = height;
-    Application::setWindowSize(fWidth, fHeight);
-    D3D11_CONTEXT->onFramebufferSize(fWidth, fHeight);
-#endif
+    this->onFramebufferResized(width, height);
+    Application::setWindowSize(width, height);
 
     int xPos, yPos;
     SDL_GetWindowPosition(window, &xPos, &yPos);
@@ -348,98 +293,57 @@ SDLVideoContext::SDLVideoContext(std::string windowTitle, uint32_t windowWidth, 
 
 void SDLVideoContext::beginFrame()
 {
-#if defined(BOREALIS_USE_D3D11)
-    D3D11_CONTEXT->beginFrame();
-#endif
+    this->render->beginFrame();
 }
 
 void SDLVideoContext::endFrame()
 {
-#ifdef BOREALIS_USE_OPENGL
-    SDL_GL_SwapWindow(this->window);
-#elif defined(BOREALIS_USE_D3D11)
-    D3D11_CONTEXT->endFrame();
-#endif
+    this->render->endFrame();
 }
 
 void SDLVideoContext::setSwapInterval(int interval)
 {
     VideoContext::swapInterval = interval;
-#ifdef BOREALIS_USE_OPENGL
-    SDL_GL_SetSwapInterval(interval);
-#elif defined(BOREALIS_USE_D3D11)
-    D3D11_CONTEXT->setSwapInterval(interval);
-#endif
+    this->render->setSwapInterval(interval);
 }
 
 void SDLVideoContext::clear(NVGcolor color)
 {
-#ifdef BOREALIS_USE_OPENGL
-    glClearColor(
-        color.r,
-        color.g,
-        color.b,
-        color.a);
-
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-#elif defined(BOREALIS_USE_D3D11)
-    D3D11_CONTEXT->clear(nvgRGBAf(
-        color.r,
-        color.g,
-        color.b,
-        color.a));
-#endif
+    this->render->clear(color);
 }
 
 void SDLVideoContext::resetState()
 {
-#ifdef BOREALIS_USE_OPENGL
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_BLEND);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_STENCIL_TEST);
-#endif
+    this->render->resetState();
 }
 
 double SDLVideoContext::getScaleFactor()
 {
-    return scaleFactor;
+    return this->scaleFactor;
+}
+
+void SDLVideoContext::onFramebufferResized(int width, int height)
+{
+    int fWidth = width, fHeight = height;
+#ifdef BOREALIS_USE_OPENGL
+    if (this->render->getAPI() == RenderAPI::OPENGL)
+        SDL_GL_GetDrawableSize(this->window, &fWidth, &fHeight);
+#endif
+    this->scaleFactor = width > 0 ? fWidth * 1.0 / width : 1.0;
+    this->render->onFramebufferResized(fWidth, fHeight);
 }
 
 SDLVideoContext::~SDLVideoContext()
 {
-    try
-    {
-        if (this->nvgContext)
-        {
-#ifdef BOREALIS_USE_OPENGL
-#ifdef USE_GLES2
-            nvgDeleteGLES2(this->nvgContext);
-#elif USE_GLES3
-            nvgDeleteGLES3(this->nvgContext);
-#elif USE_GL2
-            nvgDeleteGL2(this->nvgContext);
-#else
-            nvgDeleteGL3(this->nvgContext);
-#endif
-#elif defined(BOREALIS_USE_D3D11)
-            nvgDeleteD3D11(this->nvgContext);
-            D3D11_CONTEXT = nullptr;
-#endif
-        }
-    }
-    catch (...)
-    {
-        Logger::error("Cannot delete nvg Context");
-    }
+    this->render.reset();
+
     SDL_DestroyWindow(this->window);
     SDL_Quit();
 }
 
 NVGcontext* SDLVideoContext::getNVGContext()
 {
-    return this->nvgContext;
+    return this->render->getNVGContext();
 }
 
 SDL_Window* SDLVideoContext::getSDLWindow()
@@ -449,6 +353,7 @@ SDL_Window* SDLVideoContext::getSDLWindow()
 
 void SDLVideoContext::fullScreen(bool fs)
 {
+    VideoContext::FULLSCREEN = fs;
 #ifdef __WINRT__
     // win32 会很模糊，而且点击事件貌似也错位了，只给 winrt 使用。
     static unsigned int flag = SDL_WINDOW_FULLSCREEN;

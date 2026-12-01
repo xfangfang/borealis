@@ -21,6 +21,7 @@
 
 #include <borealis.hpp>
 #include <cstdlib>
+#include <exception>
 #include <string>
 
 #include "view/captioned_image.hpp"
@@ -54,15 +55,32 @@ int main(int argc, char* argv[])
     }
 
     brls::Platform::APP_LOCALE_DEFAULT = brls::LOCALE_AUTO;
+    // brls::VideoRender::RENDER_API_DEFAULT = brls::RenderAPI::D3D11;
 
-    // Init the app and i18n
     if (!brls::Application::init())
     {
         brls::Logger::error("Unable to init Borealis application");
         return EXIT_FAILURE;
     }
 
-    brls::Application::createWindow("demo/title"_i18n);
+    // Throws if the graphics backend cannot start.
+    try
+    {
+        brls::Application::createWindow("demo/title"_i18n);
+    }
+    catch (const std::exception& e)
+    {
+        brls::Logger::error("Unable to create the window: {}", e.what());
+        return EXIT_FAILURE;
+    }
+
+    // Init keyboard shortcut
+    brls::Application::getPlatform()->getInputManager()->getKeyboardKeyStateChanged()->subscribe([](brls::KeyState state) {
+        if (state.pressed && state.key == brls::BRLS_KBD_KEY_F11)
+        {
+            brls::Application::getPlatform()->getVideoContext()->fullScreen(!brls::VideoContext::FULLSCREEN);
+        }
+    });
 
     brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
 

@@ -16,29 +16,11 @@
 
 #include <borealis/core/application.hpp>
 #include <borealis/core/logger.hpp>
+#include <borealis/core/video.hpp>
 #include <borealis/platforms/glfw/glfw_video.hpp>
 
-// nanovg implementation
 #ifdef BOREALIS_USE_OPENGL
 #include <glad/glad.h>
-#ifdef USE_GL2
-#define NANOVG_GL2_IMPLEMENTATION
-#elif defined(USE_GLES2)
-#define NANOVG_GLES2_IMPLEMENTATION
-#elif defined(USE_GLES3)
-#define NANOVG_GLES3_IMPLEMENTATION
-#else
-#define NANOVG_GL3_IMPLEMENTATION
-#endif /* USE_GL2 */
-#include <nanovg_gl.h>
-#elif defined(BOREALIS_USE_METAL)
-static void* METAL_CONTEXT = nullptr;
-#include <borealis/platforms/glfw/driver/metal.hpp>
-#elif defined(BOREALIS_USE_D3D11)
-#include <nanovg_d3d11.h>
-
-#include <borealis/platforms/driver/d3d11.hpp>
-std::unique_ptr<brls::D3D11Context> D3D11_CONTEXT;
 #endif
 
 #if defined(__linux__) || defined(_WIN32)
@@ -57,8 +39,6 @@ std::unique_ptr<brls::D3D11Context> D3D11_CONTEXT;
 
 namespace brls
 {
-
-static double scaleFactor = 1.0;
 
 static int mini(int x, int y)
 {
@@ -129,34 +109,15 @@ static void glfwWindowFramebufferSizeCallback(GLFWwindow* window, int width, int
 {
     if (!width || !height)
         return;
-#ifdef BOREALIS_USE_OPENGL
-    glViewport(0, 0, width, height);
-    int wWidth, wHeight;
-    glfwGetWindowSize(window, &wWidth, &wHeight);
-    scaleFactor = width * 1.0 / wWidth;
-#elif defined(BOREALIS_USE_METAL)
-    if (METAL_CONTEXT == nullptr)
-    {
-        return;
-    }
-    scaleFactor = GetMetalScaleFactor(METAL_CONTEXT);
-    ResizeMetalDrawable(METAL_CONTEXT, width, height);
-    int wWidth, wHeight;
-    glfwGetWindowSize(window, &wWidth, &wHeight);
-    // cocoa 画布大小和窗口一致
-    width  = wWidth;
-    height = wHeight;
-#elif defined(BOREALIS_USE_D3D11)
-    if (D3D11_CONTEXT == nullptr)
-    {
-        return;
-    }
-    scaleFactor = D3D11_CONTEXT->getScaleFactor();
-    int wWidth = width, wHeight = height;
-    D3D11_CONTEXT->onFramebufferSize(width, height);
-#endif
 
-    Application::onWindowResized(width, height);
+    int wWidth = width, wHeight = height;
+    glfwGetWindowSize(window, &wWidth, &wHeight);
+    if (wWidth <= 0 || wHeight <= 0) return;
+
+    if (auto* self = static_cast<GLFWVideoContext*>(glfwGetWindowUserPointer(window)))
+        self->onFramebufferResized(wWidth, wHeight, width, height);
+
+    Application::onWindowResized(wWidth, wHeight);
 
     if (!VideoContext::FULLSCREEN)
     {
@@ -183,40 +144,46 @@ GLFWVideoContext::GLFWVideoContext(const std::string& windowTitle, uint32_t wind
         fatal("glfw: failed to initialize");
     }
 
-    // Create window
-#ifdef BOREALIS_USE_OPENGL
+    // The client API must be decided before the window exists.
+    RenderAPI api = VideoRender::resolveAPI();
+
+    if (api == RenderAPI::OPENGL)
+    {
 #if defined(USE_GLES2)
-    glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 2);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 2);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 #elif defined(USE_GLES3)
-    glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 #elif defined(USE_GL2)
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 2);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_FALSE);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_ANY_PROFILE);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 2);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_FALSE);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_ANY_PROFILE);
 #elif defined(__SWITCH__)
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 #elif defined(__linux__) || defined(__APPLE__)
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 #if defined(USE_EGL)
-    glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
+        glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
 #endif
 #ifdef __APPLE__
-    glfwWindowHint(GLFW_COCOA_GRAPHICS_SWITCHING, GL_TRUE);
+        glfwWindowHint(GLFW_COCOA_GRAPHICS_SWITCHING, GL_TRUE);
 #endif
 #endif
-#else
-    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-#endif
+    }
+    else
+    {
+        // Non-OpenGL backends talk to the native window directly.
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    }
 
 #if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     // If the window appears outside the screen, using the default settings
@@ -333,69 +300,42 @@ GLFWVideoContext::GLFWVideoContext(const std::string& windowTitle, uint32_t wind
 #endif
     glfwSetFramebufferSizeCallback(window, glfwWindowFramebufferSizeCallback);
     glfwSetWindowPosCallback(window, glfwWindowPositionCallback);
+    // Needed by the size callback to forward resizes to the renderer.
+    glfwSetWindowUserPointer(window, this);
 
+    if (api == RenderAPI::OPENGL)
+    {
 #ifdef BOREALIS_USE_OPENGL
-    glfwMakeContextCurrent(window);
-    // Load OpenGL routines using glad
-    gladLoadGLLoader((GLADloadproc)glfwGetProcAddress);
+        glfwMakeContextCurrent(window);
+        // Load OpenGL routines using glad
+        gladLoadGLLoader((GLADloadproc)glfwGetProcAddress);
 
-    Logger::info("glfw: GL Vendor: {}", (const char*)glGetString(GL_VENDOR));
-    Logger::info("glfw: GL Renderer: {}", (const char*)glGetString(GL_RENDERER));
-    Logger::info("glfw: GL Version: {}", (const char*)glGetString(GL_VERSION));
+        Logger::info("glfw: GL Vendor: {}", (const char*)glGetString(GL_VENDOR));
+        Logger::info("glfw: GL Renderer: {}", (const char*)glGetString(GL_RENDERER));
+        Logger::info("glfw: GL Version: {}", (const char*)glGetString(GL_VERSION));
 #endif
+    }
     Logger::info("glfw: GLFW Version: {}.{}.{}", GLFW_VERSION_MAJOR, GLFW_VERSION_MINOR, GLFW_VERSION_REVISION);
 
-    // Initialize nanovg
-#ifdef BOREALIS_USE_OPENGL
-#ifdef USE_GLES2
-    this->nvgContext = nvgCreateGLES2(0);
-#elif defined(USE_GLES3)
-    this->nvgContext = nvgCreateGLES3(0);
-#elif defined(USE_GL2)
-    this->nvgContext = nvgCreateGL2(NVG_STENCIL_STROKES | NVG_ANTIALIAS);
-#else
-    this->nvgContext = nvgCreateGL3(NVG_STENCIL_STROKES | NVG_ANTIALIAS);
-#endif
-#elif defined(BOREALIS_USE_METAL)
-    Logger::info("glfw: USE_METAL");
-    void* ctx        = CreateMetalContext(window);
-    METAL_CONTEXT    = ctx;
-    this->nvgContext = nvgCreateMTL(GetMetalLayer(ctx), NVG_STENCIL_STROKES | NVG_ANTIALIAS);
-    scaleFactor      = GetMetalScaleFactor(ctx);
-#elif defined(BOREALIS_USE_D3D11)
-    Logger::info("glfw: USE_D3D11");
-    D3D11_CONTEXT    = std::make_unique<D3D11Context>(this->window, windowWidth, windowHeight);
-    this->nvgContext = nvgCreateD3D11(D3D11_CONTEXT->getDevice(), NVG_ANTIALIAS | NVG_STENCIL_STROKES);
-    scaleFactor      = D3D11_CONTEXT->getScaleFactor();
-#endif
-    if (!this->nvgContext)
+    // Initialize the runtime-selected renderer.
+    this->render = VideoRender::create(api, this->window, (int)windowWidth, (int)windowHeight);
+    if (!this->render || !this->render->getNVGContext())
     {
         Logger::error("glfw: unable to init nanovg");
-        glfwTerminate();
-        return;
+        fatal("glfw: unable to initialize the NanoVG graphics context");
     }
-
     setSwapInterval(VideoContext::swapInterval);
 
-    // Setup window state
     int width, height;
     glfwGetFramebufferSize(window, &width, &height);
-    Application::setWindowSize(width, height);
-
     int wWidth, wHeight;
     glfwGetWindowSize(window, &wWidth, &wHeight);
+    this->render->onFramebufferResized(width, height);
+    Application::setWindowSize(wWidth, wHeight);
 
     int xPos, yPos;
     glfwGetWindowPos(window, &xPos, &yPos);
     Application::setWindowPosition(xPos, yPos);
-
-#if defined(BOREALIS_USE_D3D11)
-    D3D11_CONTEXT->onFramebufferSize(width, height);
-#elif defined(BOREALIS_USE_METAL)
-#else
-    scaleFactor = width * 1.0 / wWidth;
-    glViewport(0, 0, width, height);
-#endif
 
     if (!VideoContext::FULLSCREEN)
     {
@@ -414,7 +354,8 @@ GLFWVideoContext::GLFWVideoContext(const std::string& windowTitle, uint32_t wind
 
 void GLFWVideoContext::beginFrame()
 {
-#ifdef __SWITCH__
+    this->render->beginFrame();
+#if defined(__SWITCH__)
     const GLFWvidmode* r = glfwGetVideoMode(monitor);
 
     if (oldWidth != r->width || oldHeight != r->height)
@@ -424,105 +365,52 @@ void GLFWVideoContext::beginFrame()
 
         glfwSetWindowSize(window, r->width, r->height);
     }
-#elif defined(BOREALIS_USE_D3D11)
-    D3D11_CONTEXT->beginFrame();
 #endif
 }
 
 void GLFWVideoContext::endFrame()
 {
-#ifdef BOREALIS_USE_OPENGL
-    glfwSwapBuffers(this->window);
-#elif defined(BOREALIS_USE_D3D11)
-    D3D11_CONTEXT->endFrame();
-#endif
+    this->render->endFrame();
 }
 
 void GLFWVideoContext::setSwapInterval(int interval)
 {
     VideoContext::swapInterval = interval;
-#ifdef BOREALIS_USE_D3D11
-    D3D11_CONTEXT->setSwapInterval(interval);
-#else
-    glfwSwapInterval(interval);
-#endif
+    this->render->setSwapInterval(interval);
 }
 
+void GLFWVideoContext::onFramebufferResized(int width, int height, int drawableWidth, int drawableHeight)
+{
+    this->scaleFactor = width > 0 ? drawableWidth * 1.0 / width : 1.0;
+    this->render->onFramebufferResized(drawableWidth, drawableHeight);
+}
 
 void GLFWVideoContext::clear(NVGcolor color)
 {
-
-#ifdef BOREALIS_USE_OPENGL
-    glClearColor(
-        color.r,
-        color.g,
-        color.b,
-        color.a);
-
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-#elif defined(BOREALIS_USE_METAL)
-    nvgClearWithColor(nvgContext, nvgRGBAf(color.r, color.g, color.b, color.a));
-#elif defined(BOREALIS_USE_D3D11)
-    D3D11_CONTEXT->clear(nvgRGBAf(
-        color.r,
-        color.g,
-        color.b,
-        color.a));
-#endif
+    this->render->clear(color);
 }
 
 void GLFWVideoContext::resetState()
 {
-#ifdef BOREALIS_USE_OPENGL
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_BLEND);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_STENCIL_TEST);
-#endif
+    this->render->resetState();
 }
 
 double GLFWVideoContext::getScaleFactor()
 {
-    return scaleFactor;
+    return this->scaleFactor;
 }
 
 GLFWVideoContext::~GLFWVideoContext()
 {
-    try
-    {
-        if (this->nvgContext)
-        {
-#ifdef BOREALIS_USE_OPENGL
-#ifdef USE_GLES2
-            nvgDeleteGLES2(this->nvgContext);
-#elif defined(USE_GLES3)
-            nvgDeleteGLES3(this->nvgContext);
-#elif defined(USE_GL2)
-            nvgDeleteGL2(this->nvgContext);
-#else
-            nvgDeleteGL3(this->nvgContext);
-#endif
-#elif defined(BOREALIS_USE_METAL)
-            nvgDeleteMTL(this->nvgContext);
-            METAL_CONTEXT = nullptr;
-#elif defined(BOREALIS_USE_D3D11)
-            nvgDeleteD3D11(this->nvgContext);
-            D3D11_CONTEXT = nullptr;
-#endif
-        }
-    }
-    catch (...)
-    {
-        Logger::error("Cannot delete nvg Context");
-    }
+    this->render.reset();
+
     glfwDestroyWindow(this->window);
     glfwTerminate();
 }
 
 NVGcontext* GLFWVideoContext::getNVGContext()
 {
-    return this->nvgContext;
+    return this->render->getNVGContext();
 }
 
 int GLFWVideoContext::getCurrentMonitorIndex()
@@ -588,9 +476,8 @@ void GLFWVideoContext::fullScreen(bool fs)
             glfwSetWindowMonitor(this->window, nullptr, (int)posX, (int)posY, (int)sizeW, (int)sizeH, mode->refreshRate);
         }
     }
-#ifdef BOREALIS_USE_OPENGL
-    glfwSwapInterval(VideoContext::swapInterval);
-#endif
+
+    this->render->setSwapInterval(VideoContext::swapInterval);
 }
 
 GLFWwindow* GLFWVideoContext::getGLFWWindow()

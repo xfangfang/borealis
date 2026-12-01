@@ -46,12 +46,16 @@ class GLFWVideoContext : public VideoContext
     void fullScreen(bool fs) override;
     int getCurrentMonitorIndex() override;
 
+    void onFramebufferResized(int width, int height, int drawableWidth, int drawableHeight);
+
+    VideoRender* getRender() override { return this->render.get(); }
+
     GLFWwindow* getGLFWWindow();
 
   private:
-    GLFWwindow* window     = nullptr;
-    NVGcontext* nvgContext = nullptr;
-
+    double scaleFactor = 1.0;
+    GLFWwindow* window = nullptr;
+    std::unique_ptr<brls::VideoRender> render;
 #ifdef __SWITCH__
     int oldWidth, oldHeight;
     GLFWmonitor* monitor = nullptr;
