@@ -304,7 +304,7 @@ list(APPEND BOREALIS_SOURCE
         ${BOREALIS_PATH}/lib/extern/libretro-common/encodings
         ${BOREALIS_PATH}/lib/extern/libretro-common/features
         )
-if (PLATFORM_PSV OR PLATFORM_PS4 OR BOREALIS_USE_D3D11 OR BOREALIS_USE_DEKO3D)
+if (PLATFORM_PSV OR PLATFORM_PS4 OR BOREALIS_USE_DEKO3D)
         list(REMOVE_ITEM BOREALIS_SOURCE ${BOREALIS_PATH}/lib/extern/glad)
 endif ()
 
@@ -330,23 +330,22 @@ foreach (lib ${BOREALIS_SOURCE})
 endforeach (lib)
 
 # borealis 图形 driver
-set(BOREALIS_DRIVER BOREALIS_USE_OPENGL)
 if (BOREALIS_USE_DEKO3D)
-    set(BOREALIS_DRIVER BOREALIS_USE_DEKO3D)
+    list(APPEND BRLS_PLATFORM_OPTION -DBOREALIS_USE_DEKO3D)
 elseif (BOREALIS_USE_GXM)
-    set(BOREALIS_DRIVER BOREALIS_USE_GXM)
+    list(APPEND BRLS_PLATFORM_OPTION -DBOREALIS_USE_GXM)
 else ()
-    list(APPEND BOREALIS_SRC ${BOREALIS_PATH}/lib/platforms/driver/render.cpp)
-    if (BOREALIS_USE_METAL)
-        set(BOREALIS_DRIVER BOREALIS_USE_METAL)
-    elseif (BOREALIS_USE_D3D11)
-        set(BOREALIS_DRIVER BOREALIS_USE_D3D11)
-    else ()
-        list(APPEND BOREALIS_SRC ${BOREALIS_PATH}/lib/platforms/driver/opengl.cpp)
+    list(APPEND BOREALIS_SRC
+            ${BOREALIS_PATH}/lib/platforms/driver/render.cpp
+            ${BOREALIS_PATH}/lib/platforms/driver/opengl.cpp)
+    list(APPEND BRLS_PLATFORM_OPTION -DBOREALIS_USE_OPENGL)
+    if (BOREALIS_USE_D3D11 AND WIN32)
+        list(APPEND BRLS_PLATFORM_OPTION -DBOREALIS_USE_D3D11)
+    endif ()
+    if (BOREALIS_USE_METAL AND APPLE)
+        list(APPEND BRLS_PLATFORM_OPTION -DBOREALIS_USE_METAL)
     endif ()
 endif ()
-list(APPEND BRLS_PLATFORM_OPTION -D${BOREALIS_DRIVER})
-message(STATUS "borealis driver ${BOREALIS_DRIVER}")
 
 # borealis Library
 add_library(borealis STATIC ${BOREALIS_SRC})

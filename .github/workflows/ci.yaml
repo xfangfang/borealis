@@ -144,10 +144,10 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    name: macos (${{ matrix.window.name }})
     strategy:
       matrix:
-        window:
+        name: [glfw, sdl2]
+        include:
           - { name: glfw, cmake: "-DUSE_GLFW=ON" }
           - { name: sdl2, cmake: "-DUSE_SDL2=ON" }
     steps:
@@ -157,25 +157,30 @@ jobs:
           submodules: recursive
       - name: Build
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DPLATFORM_DESKTOP=ON -DBUNDLE_MACOS_APP=ON ${{ matrix.window.cmake }}
+          cmake -B build ${{ matrix.cmake }} \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPLATFORM_DESKTOP=ON \
+            -DBUNDLE_MACOS_APP=ON \
+            -DUSE_METAL=ON
           make -C build -j$(sysctl -n hw.ncpu)
-          mkdir borealis-macos-${{ matrix.window.name }}
-          mv build/borealis_demo.app borealis-macos-${{ matrix.window.name }}/
-          tar -czvf borealis-macos-${{ matrix.window.name }}.tar.gz borealis-macos-${{ matrix.window.name }}
+          mkdir borealis-macos-${{ matrix.name }}
+          mv build/borealis_demo.app borealis-macos-${{ matrix.name }}/
+          tar -czvf borealis-macos-${{ matrix.name }}.tar.gz borealis-macos-${{ matrix.name }}
       - name: Upload dist
         uses: actions/upload-artifact@v7
         with:
-          name: borealis-macos-${{ matrix.window.name }}
-          path: borealis-macos-${{ matrix.window.name }}.tar.gz
+          name: borealis-macos-${{ matrix.name }}
+          path: borealis-macos-${{ matrix.name }}.tar.gz
 
   windows:
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        driver: [gl, d3d11]
+        name: [glfw, sdl2]
         include:
-          - { driver: d3d11, cmake: "-DUSE_D3D11=ON" }
+          - { name: glfw, cmake: "-DUSE_GLFW=ON" }
+          - { name: sdl2, cmake: "-DUSE_SDL2=ON" }
     defaults:
       run:
         shell: msys2 {0}
@@ -200,12 +205,12 @@ jobs:
             -DPLATFORM_DESKTOP=ON \
             -DWIN32_TERMINAL=OFF \
             -DUSE_LIBROMFS=ON \
-            -DZLIB_USE_STATIC_LIBS=ON
+            -DUSE_D3D11=ON
           cmake --build build
       - name: Upload dist
         uses: actions/upload-artifact@v7
         with:
-          name: borealis-windows-x86_64-${{ matrix.driver }}
+          name: borealis-windows-x86_64-${{ matrix.name }}
           path: build/borealis_demo.exe
 
   linux:
