@@ -41,11 +41,19 @@ class SDLVideoContext : public VideoContext
 
     SDL_Window* getSDLWindow();
 
+    void onFramebufferResized(int width, int height);
+
+    VideoRender* getRender() override { return this->render.get(); }
+
     double getScaleFactor() override;
 
   private:
-    SDL_Window* window     = nullptr;
-    NVGcontext* nvgContext = nullptr;
+    using DrawableSizeFunc = void (*)(SDL_Window*, int*, int*);
+
+    double scaleFactor = 1.0;
+    SDL_Window* window = nullptr;
+    DrawableSizeFunc drawableSizeFunc = nullptr;
+    std::shared_ptr<brls::VideoRender> render;
 };
 
 } // namespace brls

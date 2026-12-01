@@ -108,11 +108,7 @@ static inline int getTouchState()
 
 static void glfwTouchCallback(GLFWwindow* window, int touch, int action, double xpos, double ypos)
 {
-#if defined(BOREALIS_USE_D3D11)
     float scaleFactor = 1.0f / Application::windowScale;
-#else
-    double scaleFactor = Application::getPlatform()->getVideoContext()->getScaleFactor() / Application::windowScale;
-#endif
     touchState.fingerId   = 0;
     touchState.pressed    = action != GLFW_RELEASE;
     touchState.position.x = (float)(xpos * scaleFactor);
@@ -343,15 +339,8 @@ void GLFWInputManager::updateMouseStates(RawMouseState* state)
     state->middleButton = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
     state->rightButton  = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
 
-#if defined(BOREALIS_USE_METAL) || defined(BOREALIS_USE_D3D11)
-    // 使用 metal, d3d11 的 cocoa 窗口鼠标事件不需要进行 dpi 缩放。
     state->position.x = x / Application::windowScale;
     state->position.y = y / Application::windowScale;
-#else
-    double scaleFactor = brls::Application::getPlatform()->getVideoContext()->getScaleFactor();
-    state->position.x  = x * scaleFactor / Application::windowScale;
-    state->position.y  = y * scaleFactor / Application::windowScale;
-#endif
     state->offset = pointerOffset;
     state->scroll = scrollOffset;
 }

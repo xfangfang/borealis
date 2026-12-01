@@ -7,14 +7,17 @@
 #include <dxgi1_6.h>
 #endif
 #ifdef __GLFW__
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #elif defined(__SDL2__)
 #include <SDL_syswm.h>
+#else
+#error "The D3D11 backend needs a window library (__GLFW__ or __SDL2__)."
 #endif
 #ifdef __WINRT__
 #include <windows.ui.core.h>
-#include <winrt/Windows.Graphics.Display.h>
 #endif
 
 namespace brls
@@ -24,17 +27,23 @@ static const int SwapChainBufferCount    = 2;
 static const DXGI_SAMPLE_DESC sampleDesc = { 1, 0 };
 
 #ifdef __GLFW__
-D3D11Context::D3D11Context(GLFWwindow* window, int width, int height)
+D3D11Render::D3D11Render(void* nativeWindow, int width, int height)
 {
-    this->hWnd = glfwGetWin32Window(window);
-    this->initDX(this->hWnd, nullptr, width, height);
+    HWND hWnd = glfwGetWin32Window(static_cast<GLFWwindow*>(nativeWindow));
+    this->initDX(hWnd, nullptr, width, height);
 }
 #elif defined(__SDL2__)
-D3D11Context::D3D11Context(SDL_Window* window, int width, int height)
+D3D11Render::D3D11Render(void* nativeWindow, int width, int height)
 {
+    auto* window = static_cast<SDL_Window*>(nativeWindow);
+
     SDL_SysWMinfo wi;
     SDL_GetVersion(&wi.version);
-    SDL_GetWindowWMInfo(window, &wi);
+    if (!SDL_GetWindowWMInfo(window, &wi))
+    {
+        Logger::error("D3D11: SDL_GetWindowWMInfo failed: {}", SDL_GetError());
+        return;
+    }
 #ifdef __WINRT__
     // winrt 代码需要特别编译
     ABI::Windows::UI::Core::ICoreWindow* coreWindow = nullptr;
@@ -44,24 +53,31 @@ D3D11Context::D3D11Context(SDL_Window* window, int width, int height)
     }
     this->initDX(nullptr, coreWindow, width, height);
 #else
-    this->hWnd = wi.info.win.window;
-    this->initDX(this->hWnd, nullptr, width, height);
+    this->initDX(wi.info.win.window, nullptr, width, height);
 #endif
 }
 #endif
 
-D3D11Context::~D3D11Context()
+D3D11Render::~D3D11Render()
 {
+    if (this->nvgContext)
+    {
+        nvgDeleteD3D11(this->nvgContext);
+        this->nvgContext = nullptr;
+    }
     this->unInitDX();
 }
 
-bool D3D11Context::initDX(HWND hWnd, IUnknown* coreWindow, int width, int height)
+bool D3D11Render::initDX(HWND hWnd, IUnknown* coreWindow, int width, int height)
 {
     HRESULT hr = S_OK;
 
     IDXGIDevice* dxgiDevice    = nullptr;
     IDXGIAdapter* dxgiAdapter  = nullptr;
     IDXGIFactory2* dxgiFactory = nullptr;
+
+    // CoreWindow (WinRT) composition requires a BGRA capable device.
+    UINT flags = coreWindow ? D3D11_CREATE_DEVICE_BGRA_SUPPORT : 0;
 
     static const D3D_DRIVER_TYPE driverAttempts[] = {
         D3D_DRIVER_TYPE_HARDWARE,
@@ -85,7 +101,7 @@ bool D3D11Context::initDX(HWND hWnd, IUnknown* coreWindow, int width, int height
             nullptr,
             driverAttempts[driver],
             nullptr,
-            0,
+            flags,
             levelAttempts,
             ARRAYSIZE(levelAttempts),
             D3D11_SDK_VERSION,
@@ -108,6 +124,13 @@ bool D3D11Context::initDX(HWND hWnd, IUnknown* coreWindow, int width, int height
     }
     if (SUCCEEDED(hr))
     {
+        DXGI_ADAPTER_DESC adapterDesc;
+        if (SUCCEEDED(dxgiAdapter->GetDesc(&adapterDesc)))
+        {
+            char adapterName[128] = {};
+            WideCharToMultiByte(CP_UTF8, 0, adapterDesc.Description, -1, adapterName, sizeof(adapterName), nullptr, nullptr);
+            Logger::info("D3D11: Adapter {}", adapterName);
+        }
         hr = dxgiAdapter->GetParent(IID_PPV_ARGS(&dxgiFactory));
     }
 
@@ -172,30 +195,35 @@ bool D3D11Context::initDX(HWND hWnd, IUnknown* coreWindow, int width, int height
     D3D_API_RELEASE(dxgiAdapter);
     D3D_API_RELEASE(dxgiFactory);
 
-    if (FAILED(hr))
+    // Builds the views; the swap chain is already at the right size.
+    if (SUCCEEDED(hr) && !this->onFramebufferSize(width, height, true))
     {
-        Logger::error("Failed init D3D11 {:#010x}", hr);
-        this->unInitDX();
-
-        char errorText[256] = { 0 };
-        FormatMessage(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-                      nullptr,
-                      hr,
-                      0,
-                      errorText,
-                      sizeof(errorText),
-                      nullptr);
-        MessageBox(hWnd, errorText, "Init D3D11 Failed", MB_ICONERROR);
-        ExitProcess(hr);
-        return false;
+        hr = E_FAIL;
     }
 
-    this->GetDpiForWindow = (UINT(WINAPI*)(HWND))GetProcAddress(GetModuleHandleW(L"USER32.DLL"), "GetDpiForWindow");
+    if (SUCCEEDED(hr))
+    {
+        this->nvgContext = nvgCreateD3D11(this->device, NVG_ANTIALIAS | NVG_STENCIL_STROKES);
+        if (!this->nvgContext) hr = E_FAIL;
+    }
+
+    if (FAILED(hr))
+    {
+        Logger::error("D3D11: Failed init {:#010x}", hr);
+        this->unInitDX();
+
+        // Show the failure even when no debugger is attached.
+        char errorText[256] = { 0 };
+        FormatMessage(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                      nullptr, hr, 0, errorText, sizeof(errorText), nullptr);
+        MessageBox(nullptr, errorText, "Init D3D11 Failed", MB_ICONERROR);
+        return false;
+    }
 
     return true;
 }
 
-void D3D11Context::unInitDX()
+void D3D11Render::unInitDX()
 {
     // Detach RTs
     if (this->deviceContext)
@@ -206,45 +234,25 @@ void D3D11Context::unInitDX()
     D3D_API_RELEASE(this->deviceContext);
     D3D_API_RELEASE(this->device);
     D3D_API_RELEASE(this->swapChain);
+    D3D_API_RELEASE(this->backBuffer);
     D3D_API_RELEASE(this->renderTargetView);
     D3D_API_RELEASE(this->depthStencilView);
 }
 
-double D3D11Context::getScaleFactor()
+bool D3D11Render::onFramebufferSize(int width, int height, bool init)
 {
-#ifdef __WINRT__
-    static auto displayInformation = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView();
+    if (width <= 0 || height <= 0)
+        return true;
 
-    return (unsigned int)displayInformation.LogicalDpi() / 96.0f;
-#else
-    if (this->GetDpiForWindow)
-    {
-        return this->GetDpiForWindow(this->hWnd) / 96.0;
-    }
-
-    HDC hdc = GetDC(nullptr);
-    if (hdc)
-    {
-        int dpi = GetDeviceCaps(hdc, LOGPIXELSX);
-        ReleaseDC(nullptr, hdc);
-        return dpi / 96.0;
-    }
-
-    return 1.0;
-#endif
-}
-
-bool D3D11Context::onFramebufferSize(int width, int height, bool init)
-{
     HRESULT hr = S_OK;
 
-    ID3D11Texture2D* backBuffer         = nullptr;
     ID3D11Texture2D* depthStencil       = nullptr;
     ID3D11RenderTargetView* viewList[1] = { nullptr };
     this->deviceContext->OMSetRenderTargets(1, viewList, nullptr);
 
     D3D_API_RELEASE(this->renderTargetView);
     D3D_API_RELEASE(this->depthStencilView);
+    D3D_API_RELEASE(this->backBuffer);
 
     if (!init)
     {
@@ -255,14 +263,13 @@ bool D3D11Context::onFramebufferSize(int width, int height, bool init)
         }
     }
 
-    hr = this->swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
+    hr = this->swapChain->GetBuffer(0, IID_PPV_ARGS(&this->backBuffer));
     if (FAILED(hr))
     {
         return false;
     }
 
-    hr = this->device->CreateRenderTargetView(backBuffer, nullptr, &this->renderTargetView);
-    D3D_API_RELEASE(backBuffer);
+    hr = this->device->CreateRenderTargetView(this->backBuffer, nullptr, &this->renderTargetView);
     if (FAILED(hr))
     {
         return false;
@@ -312,31 +319,50 @@ bool D3D11Context::onFramebufferSize(int width, int height, bool init)
     return true;
 }
 
-void D3D11Context::clear(NVGcolor color)
+void D3D11Render::clear(NVGcolor color)
 {
+    if (!this->deviceContext || !this->renderTargetView || !this->depthStencilView)
+        return;
+
     float clearColor[4] = { color.r, color.g, color.b, color.a };
     this->deviceContext->ClearRenderTargetView(this->renderTargetView, clearColor);
     this->deviceContext->ClearDepthStencilView(this->depthStencilView, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.0f, 0);
 }
 
-void D3D11Context::beginFrame()
+void D3D11Render::beginFrame()
 {
+    if (!this->deviceContext || !this->renderTargetView)
+        return;
+
     this->deviceContext->OMSetRenderTargets(1, &this->renderTargetView, this->depthStencilView);
 }
 
-void D3D11Context::endFrame()
+void D3D11Render::endFrame()
 {
+    if (!this->swapChain) return;
+
     // https://learn.microsoft.com/zh-cn/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-present
     DXGI_PRESENT_PARAMETERS presentParameters;
     ZeroMemory(&presentParameters, sizeof(DXGI_PRESENT_PARAMETERS));
-    this->swapChain->Present1(interval, 0, &presentParameters);
+    HRESULT hr = this->swapChain->Present1(interval, 0, &presentParameters);
+
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+        Logger::error("D3D11: device lost ({:#010x})", hr);
 }
 
-void D3D11Context::setSwapInterval(int value)
+void D3D11Render::setSwapInterval(int value)
 {
-    if (value < 0 || value > 4)
-        return;
+    if (value < 0 || value > 4) return;
     this->interval = value;
+}
+
+void D3D11Render::onFramebufferResized(int drawableWidth, int drawableHeight)
+{
+    if (!this->swapChain || drawableWidth <= 0 || drawableHeight <= 0)
+        return;
+
+    if (!this->onFramebufferSize(drawableWidth, drawableHeight))
+        Logger::error("D3D11: framebuffer resize failed, render targets invalid");
 }
 
 }
