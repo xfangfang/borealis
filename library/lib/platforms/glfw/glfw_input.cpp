@@ -83,6 +83,7 @@ static void glfwJoystickCallback(int jid, int event)
     Application::setActiveEvent(true);
 }
 
+#ifdef GLFW_TOUCH
 #define GLFW_STICKY 4
 static RawTouchState touchState = { 0, 0, { 0, 0 } };
 static int touchStateStatus = GLFW_RELEASE;
@@ -120,6 +121,7 @@ static void glfwTouchCallback(GLFWwindow* window, int touch, int action, double 
     touchUpdate          |= touchState.pressed;
     Application::setActiveEvent(true);
 }
+#endif
 
 void GLFWInputManager::keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int mods)
 {
@@ -194,11 +196,13 @@ GLFWInputManager::GLFWInputManager(GLFWwindow* window)
     glfwSetScrollCallback(window, scrollCallback);
     glfwSetCursorPosCallback(window, cursorCallback);
     glfwSetKeyCallback(window, keyboardCallback);
+#ifdef GLFW_TOUCH
     if (glfwTouchInputSupported())
     {
         glfwSetInputMode(window, GLFW_TOUCH, GLFW_TRUE);
         glfwSetTouchCallback(window, glfwTouchCallback);
     }
+#endif
 
     for (int i = 0; i < GAMEPADS_MAX; i++)
     {
@@ -322,10 +326,12 @@ bool GLFWInputManager::getKeyboardKeyState(BrlsKeyboardScancode key)
 
 void GLFWInputManager::updateTouchStates(std::vector<RawTouchState>* states)
 {
+#ifdef GLFW_TOUCH
     if (getTouchState()) {
         touchState.pressed = true;
         states->push_back(touchState);
     }
+#endif
 }
 
 void GLFWInputManager::updateMouseStates(RawMouseState* state)

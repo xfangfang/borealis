@@ -35,6 +35,7 @@ limitations under the License.
 
 namespace brls
 {
+#ifdef GLFW_IME
 static int currentIMEStatus = GLFW_FALSE;
 #define MAX_PREEDIT_LEN 128
 static char preeditBuf[MAX_PREEDIT_LEN] = "";
@@ -131,6 +132,7 @@ void GLFWImeManager::preedit_callback(GLFWwindow* window, int preeditCount,
 
     preeditTextBuffer = std::string { preeditBuf };
 }
+#endif
 
 void GLFWImeManager::char_callback(GLFWwindow* window, unsigned int codepoint)
 {
@@ -146,10 +148,12 @@ GLFWImeManager::GLFWImeManager(GLFWwindow* window)
     : window(window)
 {
     showIME          = false;
+#ifdef GLFW_IME
     currentIMEStatus = glfwGetInputMode(window, GLFW_IME);
     glfwSetPreeditCursorRectangle(window, 0, 0, 1, 1);
     glfwSetIMEStatusCallback(window, ime_callback);
     glfwSetPreeditCallback(window, preedit_callback);
+#endif
     glfwSetCharCallback(window, char_callback);
 }
 
@@ -164,7 +168,9 @@ void GLFWImeManager::openInputDialog(std::function<void(std::string)> cb, std::s
     }
 #endif
     preeditTextBuffer.clear();
+#ifdef GLFW_IME
     glfwSetInputMode(window, GLFW_IME, GLFW_TRUE);
+#endif
     showIME     = true;
     textBuffer  = std::wstring_convert<std::codecvt_utf8<wchar_t>>().from_bytes(initialText);
     auto dialog = new EditTextDialog();
@@ -174,6 +180,7 @@ void GLFWImeManager::openInputDialog(std::function<void(std::string)> cb, std::s
     dialog->setHintText(subText);
     dialog->setHeaderText(headerText);
     dialog->setCountText(std::to_string(utf8len(initialText.data())) + "/" + std::to_string(maxStringLength));
+#ifdef GLFW_IME
 #if defined(BOREALIS_USE_D3D11)
     float scale = Application::windowScale;
 #else
@@ -181,6 +188,7 @@ void GLFWImeManager::openInputDialog(std::function<void(std::string)> cb, std::s
 #endif
     dialog->getLayoutEvent()->subscribe([this, scale](Point p)
         { glfwSetPreeditCursorRectangle(window, p.x * scale, p.y * scale, 1, 1); });
+#endif
 
     dialog->getClipboardEvent()->subscribe([dialog, maxStringLength](const std::string& str)
         {
@@ -202,7 +210,9 @@ void GLFWImeManager::openInputDialog(std::function<void(std::string)> cb, std::s
     auto eventID = Application::getRunLoopEvent()->subscribe([dialog, maxStringLength]()
         {
             static std::wstring lastText = textBuffer;
+#ifdef GLFW_IME
             static std::string lastPreeditText = preeditTextBuffer;
+#endif
             if(lastText != textBuffer){
                 if(textBuffer.size() > maxStringLength)
                     textBuffer.erase(maxStringLength, textBuffer.size() - maxStringLength);
@@ -214,9 +224,12 @@ void GLFWImeManager::openInputDialog(std::function<void(std::string)> cb, std::s
                     dialog->setCursor(cursor);
                 }
                 dialog->setCountText(std::to_string(textBuffer.size()) + "/" + std::to_string(maxStringLength));
+#ifdef GLFW_IME
                 lastPreeditText.clear();
+#endif
                 preeditTextBuffer.clear();
                 isEditing = false;
+#ifdef GLFW_IME
             } else if(lastPreeditText != preeditTextBuffer){
                 lastPreeditText = preeditTextBuffer;
                 if (preeditTextBuffer.empty()) {
@@ -231,6 +244,7 @@ void GLFWImeManager::openInputDialog(std::function<void(std::string)> cb, std::s
                 auto right = std::wstring_convert<std::codecvt_utf8<wchar_t>>().to_bytes(textBuffer.substr(cursor, textBuffer.size()));
                 dialog->setText(left + preeditTextBuffer + right);
                 dialog->setCursor(cursor + preeditTextBuffer.size());
+#endif
             } });
 
     // delete text
@@ -271,14 +285,18 @@ void GLFWImeManager::openInputDialog(std::function<void(std::string)> cb, std::s
     // cancel
     dialog->getCancelEvent()->subscribe([this, eventID]()
         {
+#ifdef GLFW_IME
             glfwSetInputMode(window, GLFW_IME, GLFW_FALSE);
+#endif
             Application::getRunLoopEvent()->unsubscribe(eventID);
             showIME = false; });
 
     // submit
     dialog->getSubmitEvent()->subscribe([this, eventID, cb]()
         {
+#ifdef GLFW_IME
             glfwSetInputMode(window, GLFW_IME, GLFW_FALSE);
+#endif
             Application::getRunLoopEvent()->unsubscribe(eventID);
             showIME = false;
             cb(getInputText());

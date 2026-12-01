@@ -210,7 +210,9 @@ GLFWVideoContext::GLFWVideoContext(const std::string& windowTitle, uint32_t wind
 #if defined(USE_EGL)
     glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
 #endif
+#ifdef __APPLE__
     glfwWindowHint(GLFW_COCOA_GRAPHICS_SWITCHING, GL_TRUE);
+#endif
 #endif
 #else
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -236,7 +238,9 @@ GLFWVideoContext::GLFWVideoContext(const std::string& windowTitle, uint32_t wind
     glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
     glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
     glfwWindowHint(GLFW_AUTO_ICONIFY, 0);
+#ifdef GLFW_SOFT_FULLSCREEN
     glfwWindowHint(GLFW_SOFT_FULLSCREEN, 1);
+#endif
 #endif
 
 // create window
