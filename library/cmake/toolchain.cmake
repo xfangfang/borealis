@@ -153,7 +153,7 @@ endif ()
 if (USE_EGL)
     message(STATUS "Using EGL")
     add_definitions(-DUSE_EGL)
-elseif (NOT USE_D3D11 AND NOT USE_DEKO3D AND NOT USE_GXM)
+elseif (USE_GLFW OR USE_SDL2)
     message(STATUS "Using native GL")
 endif ()
 
