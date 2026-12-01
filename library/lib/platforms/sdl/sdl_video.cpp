@@ -226,6 +226,13 @@ SDLVideoContext::SDLVideoContext(std::string windowTitle, uint32_t windowWidth, 
         this->drawableSizeFunc = SDL_GL_GetDrawableSize;
     }
 #endif
+#if defined(BOREALIS_USE_METAL)
+    if (api == RenderAPI::METAL)
+    {
+        windowFlags |= SDL_WINDOW_METAL;
+        this->drawableSizeFunc = SDL_Metal_GetDrawableSize;
+    }
+#endif
     if (VideoContext::FULLSCREEN)
     {
 #ifdef __WINRT__
