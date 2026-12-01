@@ -212,6 +212,12 @@ SDLVideoContext::SDLVideoContext(std::string windowTitle, uint32_t windowWidth, 
     windowFlags |= SDL_WINDOW_OPENGL;
     }
 #endif
+#if defined(BOREALIS_USE_METAL) && defined(__SDL2__)
+    if (api == RenderAPI::METAL)
+    {
+        windowFlags |= SDL_WINDOW_METAL;
+    }
+#endif
     if (VideoContext::FULLSCREEN)
     {
 #ifdef __WINRT__
@@ -263,6 +269,10 @@ SDLVideoContext::SDLVideoContext(std::string windowTitle, uint32_t windowWidth, 
 #endif // BOREALIS_USE_OPENGL
 
     int drawableWidth = (int)windowWidth, drawableHeight = (int)windowHeight;
+#if defined(BOREALIS_USE_METAL) && defined(__SDL2__)
+    if (api == RenderAPI::METAL)
+        SDL_Metal_GetDrawableSize(this->window, &drawableWidth, &drawableHeight);
+#endif
 
     this->render = VideoRender::create(api, this->window, drawableWidth, drawableHeight);
     if (!this->render || !this->render->getNVGContext())
@@ -328,6 +338,10 @@ void SDLVideoContext::onFramebufferResized(int width, int height)
 #ifdef BOREALIS_USE_OPENGL
     if (this->render->getAPI() == RenderAPI::OPENGL)
         SDL_GL_GetDrawableSize(this->window, &fWidth, &fHeight);
+#endif
+#if defined(BOREALIS_USE_METAL) && defined(__SDL2__)
+    if (this->render->getAPI() == RenderAPI::METAL)
+        SDL_Metal_GetDrawableSize(this->window, &fWidth, &fHeight);
 #endif
     this->scaleFactor = width > 0 ? fWidth * 1.0 / width : 1.0;
     this->render->onFramebufferResized(fWidth, fHeight);

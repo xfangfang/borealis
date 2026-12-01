@@ -23,6 +23,9 @@
 #ifdef BOREALIS_USE_D3D11
 #include <borealis/platforms/driver/d3d11.hpp>
 #endif
+#ifdef BOREALIS_USE_METAL
+#include <borealis/platforms/driver/metal.hpp>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -46,6 +49,9 @@ namespace
     const RenderAPIEntry RENDER_APIS[] = {
 #ifdef BOREALIS_USE_D3D11
         { RenderAPI::D3D11, "D3D11" },
+#endif
+#ifdef BOREALIS_USE_METAL
+        { RenderAPI::METAL, "Metal" },
 #endif
 #ifdef BOREALIS_USE_OPENGL
         { RenderAPI::OPENGL, "OpenGL" },
@@ -126,6 +132,10 @@ std::unique_ptr<VideoRender> VideoRender::create(
 #ifdef BOREALIS_USE_D3D11
         case RenderAPI::D3D11:
             return std::make_unique<D3D11Render>(nativeWindow, width, height);
+#endif
+#ifdef BOREALIS_USE_METAL
+        case RenderAPI::METAL:
+            return std::make_unique<MetalRender>(nativeWindow, width, height);
 #endif
         default:
             break;

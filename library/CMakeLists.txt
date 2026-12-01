@@ -10,6 +10,10 @@ if (NOT BRLS_RESOURCES_DIR)
     set(BRLS_RESOURCES_DIR ".")
 endif ()
 
+if (APPLE)
+    enable_language(OBJC)
+endif ()
+
 # fmt
 if (USE_SYSTEM_FMT)
   find_package(fmt REQUIRED)
@@ -108,6 +112,34 @@ if (PLATFORM_DESKTOP)
         endif ()
         list(APPEND BRLS_PLATFORM_LIBS wlanapi iphlpapi ws2_32)
     elseif (APPLE)
+        if (BOREALIS_USE_METAL)
+            include(FetchContent)
+            FetchContent_Declare(
+                    metalnanovg
+                    GIT_REPOSITORY https://github.com/ollix/MetalNanoVG.git
+                    GIT_TAG 35aa83da3ebca13f9fbc75f21d9e388520e501e6
+                    GIT_SHALLOW TRUE
+            )
+            # CMP0169 OLD keeps FetchContent_Populate warning-free on CMake 3.10+.
+            if (POLICY CMP0169)
+                cmake_policy(SET CMP0169 OLD)
+            endif ()
+            FetchContent_GetProperties(metalnanovg)
+            if (NOT metalnanovg_POPULATED)
+                FetchContent_Populate(metalnanovg)
+            endif ()
+            set(BOREALIS_METAL_NANOVG_SRC ${metalnanovg_SOURCE_DIR}/src)
+
+            list(APPEND BOREALIS_INCLUDE ${BOREALIS_METAL_NANOVG_SRC})
+            list(APPEND BOREALIS_SRC
+                    ${BOREALIS_PATH}/lib/platforms/driver/metal.mm
+                    ${BOREALIS_METAL_NANOVG_SRC}/nanovg_mtl.m)
+            set_source_files_properties(
+                    ${BOREALIS_PATH}/lib/platforms/driver/metal.mm
+                    ${BOREALIS_METAL_NANOVG_SRC}/nanovg_mtl.m
+                    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+            list(APPEND BRLS_PLATFORM_LIBS "-framework Metal" "-framework QuartzCore")
+        endif ()
         if (CMAKE_OSX_DEPLOYMENT_TARGET VERSION_GREATER_EQUAL "10.6")
             list(APPEND BRLS_PLATFORM_LIBS "-framework CoreWLAN")
         endif ()
@@ -120,6 +152,8 @@ if (PLATFORM_DESKTOP)
         list(APPEND BRLS_PLATFORM_LIBS "-framework IOKit" "-framework CoreFoundation")
         list(APPEND BRLS_PLATFORM_LIBS "-framework AppKit" "-framework Foundation" "-framework CoreServices" "-lobjc")
         list(APPEND BOREALIS_SRC ${BOREALIS_PATH}/lib/platforms/desktop/desktop_darwin.mm)
+        set_source_files_properties(${BOREALIS_PATH}/lib/platforms/desktop/desktop_darwin.mm
+                PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
     endif ()
     list(APPEND BOREALIS_SOURCE ${BOREALIS_PATH}/lib/platforms/desktop)
     set(BRLS_PLATFORM_RESOURCES_PATH "\"${BRLS_RESOURCES_DIR}/resources/\"")
@@ -320,8 +354,6 @@ set_target_properties(borealis PROPERTIES
         CXX_STANDARD 17
         UNITY_BUILD ${BRLS_UNITY_BUILD}
 )
-set_source_files_properties(${BOREALIS_PATH}/lib/platforms/desktop/desktop_darwin.mm PROPERTIES
-        SKIP_UNITY_BUILD_INCLUSION ON)
 target_include_directories(borealis PUBLIC ${BOREALIS_INCLUDE})
 target_link_libraries(borealis fmt tweeny yogacore ${BRLS_PLATFORM_LIBS})
 target_compile_options(borealis PUBLIC
