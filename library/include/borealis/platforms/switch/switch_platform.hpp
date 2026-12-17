@@ -18,10 +18,14 @@
 
 #ifdef BOREALIS_USE_DEKO3D
 #include <borealis/platforms/switch/switch_video.hpp>
+#elif defined(USE_EGL)
+#include <borealis/platforms/switch/switch_egl.hpp>
 #elif defined(__SDL2__)
 #include <borealis/platforms/sdl/sdl_video.hpp>
-#else
+#elif defined(__GLFW__)
 #include <borealis/platforms/glfw/glfw_video.hpp>
+#else
+#error "No valid borealis video backend defined"
 #endif
 #include <borealis/core/platform.hpp>
 #include <borealis/core/theme.hpp>
@@ -83,9 +87,11 @@ class SwitchPlatform : public Platform
 
 #ifdef BOREALIS_USE_DEKO3D
     SwitchVideoContext* videoContext;
+#elif defined(USE_EGL)
+    SwitchEGLContext* videoContext;
 #elif defined(__SDL2__)
     SDLVideoContext* videoContext;
-#else
+#elif defined(__GLFW__)
     GLFWVideoContext* videoContext;
 #endif
     SwitchFontLoader* fontLoader;
