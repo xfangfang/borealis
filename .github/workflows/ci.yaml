@@ -97,11 +97,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        driver: [ glfw, sdl2, deko3d ]
+        driver: [ glfw, sdl2, deko3d, egl ]
         include:
           - { driver: glfw, cmake: "-DUSE_GLFW=ON", ext: "gl3-glfw" }
           - { driver: sdl2, cmake: "-DUSE_SDL2=ON", ext: "gl3-sdl2" }
           - { driver: deko3d, cmake: "-DUSE_DEKO3D=ON", ext: "deko3d" }
+          - { driver: egl, ext: "egl" }
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -115,6 +116,27 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: borealis-switch-${{ matrix.ext }}
+          path: build/borealis_demo.nro
+  
+  switch2:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Install Switch 2 devkit
+        run: curl -sL https://raw.githubusercontent.com/ouncebrew/ounce-devkit/main/install.sh | bash
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DPLATFORM_SWITCH2=ON
+          cmake --build build --target borealis_demo.nro -j$(nproc)
+      - name: Upload dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: borealis-switch2
           path: build/borealis_demo.nro
 
   android:

@@ -58,6 +58,10 @@ static void on_applet_hook(AppletHookType hook, void* arg)
         case AppletHookType_OnOperationMode:
             ((SwitchVideoContext*)platform->getVideoContext())->appletCallback(hook);
             break;
+#elif defined(USE_EGL)
+        case AppletHookType_OnOperationMode:
+            ((SwitchEGLContext*)platform->getVideoContext())->appletCallback(hook);
+            break;
 #endif
         default:
             break;
@@ -116,9 +120,11 @@ void SwitchPlatform::createWindow(std::string windowTitle, uint32_t windowWidth,
 {
 #ifdef BOREALIS_USE_DEKO3D
     this->videoContext = new SwitchVideoContext();
+#elif defined(USE_EGL)
+    this->videoContext = new SwitchEGLContext();
 #elif defined(__SDL2__)
     this->videoContext = new SDLVideoContext(windowTitle, windowWidth, windowHeight, 0, 0);
-#else
+#elif defined(__GLFW__)
     this->videoContext = new GLFWVideoContext(windowTitle, windowWidth, windowHeight);
 #endif
 
