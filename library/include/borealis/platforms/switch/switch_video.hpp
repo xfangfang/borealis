@@ -22,7 +22,6 @@ limitations under the License.
 #include <switch.h>
 
 #include <borealis/core/video.hpp>
-#include <deko3d.hpp>
 #include <nanovg/dk_renderer.hpp>
 #include <optional>
 

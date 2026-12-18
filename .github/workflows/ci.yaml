@@ -122,6 +122,13 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: devkitpro/devkita64
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [ egl, deko3d ]
+        include:
+          - { driver: egl, ext: "egl" }
+          - { driver: deko3d, cmake: "-DUSE_DEKO3D=ON", ext: "deko3d" }
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -129,14 +136,32 @@ jobs:
           submodules: recursive
       - name: Install Switch 2 devkit
         run: curl -sL https://raw.githubusercontent.com/ouncebrew/ounce-devkit/main/install.sh | bash
+      - name: Install drakotools and drako3d
+        if: ${{ matrix.driver == 'deko3d' }}
+        env:
+          DEVKITPRO: /opt/devkitpro
+        run: |
+          # drako3d is not in the [ounce] pacman repo; build drakotools (uam2) and drako3d from source
+          export PATH="$DEVKITPRO/tools/bin:$PATH"
+          apt-get update
+          apt-get install -y --no-install-recommends meson ninja-build flex bison
+
+          git clone --depth 1 https://github.com/ouncebrew/drakotools.git
+          meson setup drakotools/build drakotools --prefix="$DEVKITPRO/tools" --bindir=bin
+          ninja -C drakotools/build
+          ninja -C drakotools/build install
+
+          git clone --depth 1 https://github.com/ouncebrew/drako3d.git
+          make -C drako3d -j$(nproc)
+          make -C drako3d install
       - name: Build
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DPLATFORM_SWITCH2=ON
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DPLATFORM_SWITCH2=ON ${{ matrix.cmake }}
           cmake --build build --target borealis_demo.nro -j$(nproc)
       - name: Upload dist
         uses: actions/upload-artifact@v7
         with:
-          name: borealis-switch2
+          name: borealis-switch2-${{ matrix.ext }}
           path: build/borealis_demo.nro
 
   android:
