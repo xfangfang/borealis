@@ -117,6 +117,28 @@ SwitchInputManager::SwitchInputManager()
     hidInitializeMouse();
     hidInitializeKeyboard();
     hidInitializeKeyboardMap();
+#if defined(__SWITCH2__)
+    hidSetTouchScreenOutputRanges(1920, 1080);
+    padInitializeDefault(&this->padPointerPad);
+    if (R_SUCCEEDED(padPointerInitialize(&this->padPointer, PAD_MOUSE_AREA_W, PAD_MOUSE_AREA_H)))
+    {
+        HidNmouseButtonConfigJoyRightJcms rightConfig{};
+        rightConfig.selectors[0] = 1; // R  -> left click
+        rightConfig.selectors[1] = 2; // ZR -> right click
+        HidNmouseButtonConfigJoyLeftJcms leftConfig{};
+        leftConfig.selectors[0]  = 1; // L  -> left click
+        leftConfig.selectors[1]  = 2; // ZL -> right click
+        if (R_SUCCEEDED(hidSetNmouseButtonConfigJoyRightJcms(&rightConfig))
+            && R_SUCCEEDED(hidSetNmouseButtonConfigJoyLeftJcms(&leftConfig)))
+        {
+            this->padPointerReady = true;
+        }
+        else
+        {
+            padPointerExit(&this->padPointer);
+        }
+    }
+#endif
 
     m_hid_keyboard_state.assign(256, false);
 
@@ -141,7 +163,10 @@ SwitchInputManager::~SwitchInputManager()
     hidStopSixAxisSensor(this->m_six_axis_sensor_handle[1]);
     hidStopSixAxisSensor(this->m_six_axis_sensor_handle[2]);
     hidStopSixAxisSensor(this->m_six_axis_sensor_handle[3]);
-
+#if defined(__SWITCH2__)
+    if (this->padPointerReady)
+        padPointerExit(&this->padPointer);
+#endif
 }
 
 void SwitchInputManager::clearVibration(int controller)
@@ -193,6 +218,23 @@ void SwitchInputManager::updateUnifiedControllerState(ControllerState* state)
         state->buttons[BUTTON_A] |= getKeyboardKeyState(BRLS_KBD_KEY_ENTER);
         state->buttons[BUTTON_B] |= getKeyboardKeyState(BRLS_KBD_KEY_ESCAPE);
     }
+
+#if defined(__SWITCH2__)
+    // Any controller button press hands control back from the mouse. The
+    // click buttons are masked from the pads while mouse mode is on, so
+    // they never reach here.
+    if (this->padMouseMode)
+    {
+        for (size_t i = 0; i < _BUTTON_MAX; i++)
+        {
+            if (state->buttons[i])
+            {
+                this->exitPadMouseMode();
+                break;
+            }
+        }
+    }
+#endif
 }
 
 short SwitchInputManager::getControllersConnectedCount()
@@ -235,6 +277,18 @@ void SwitchInputManager::updateControllerStateInner(ControllerState* state, PadS
     padUpdate(pad);
     uint64_t keysDown = padGetButtons(pad);
 
+#if defined(__SWITCH2__)
+    if (this->padMouseMode)
+    {
+        if (this->padPointer.side == PadPointerSide_Left)
+            keysDown &= ~(HidNpadButton_L | HidNpadButton_ZL | HidNpadButton_StickL | HidNpadButton_StickLLeft
+                | HidNpadButton_StickLRight | HidNpadButton_StickLUp | HidNpadButton_StickLDown);
+        else if (this->padPointer.side == PadPointerSide_Right)
+            keysDown &= ~(HidNpadButton_R | HidNpadButton_ZR | HidNpadButton_StickR | HidNpadButton_StickRLeft
+                | HidNpadButton_StickRRight | HidNpadButton_StickRUp | HidNpadButton_StickRDown);
+    }
+#endif
+
     bool full = pad->style_set & HidNpadStyleSet_NpadFullCtrl;
 
     for (size_t i = 0; i < _BUTTON_MAX; i++)
@@ -245,6 +299,15 @@ void SwitchInputManager::updateControllerStateInner(ControllerState* state, PadS
 
     HidAnalogStickState analog_stick_l = padGetStickPos(pad, 0);
     HidAnalogStickState analog_stick_r = padGetStickPos(pad, 1);
+#if defined(__SWITCH2__)
+    if (this->padMouseMode)
+    {
+        if (this->padPointer.side == PadPointerSide_Left)
+            analog_stick_l = {};
+        else if (this->padPointer.side == PadPointerSide_Right)
+            analog_stick_r = {};
+    }
+#endif
 
     if (full)
     {
@@ -286,6 +349,13 @@ void SwitchInputManager::updateTouchStates(std::vector<RawTouchState>* states)
             state.position.y = hidState.touches[i].y / Application::windowScale;
             states->push_back(state);
         }
+#if defined(__SWITCH2__)
+        // Touch is direct manipulation: a touchscreen tap hands control back
+        // to the controller so a hidden mouse mode can never trap gamepad
+        // input with no cursor.
+        if (!states->empty() && this->padMouseMode)
+            this->exitPadMouseMode();
+#endif
     }
 }
 
@@ -351,6 +421,21 @@ void SwitchInputManager::sendRumble(unsigned short controller, unsigned short lo
 
 void SwitchInputManager::updateMouseStates(RawMouseState* state)
 {
+#if defined(__SWITCH2__)
+    if (this->padMouseMode)
+    {
+        const float scaleX = (float)Application::ORIGINAL_WINDOW_WIDTH / PAD_MOUSE_AREA_W;
+        const float scaleY = (float)Application::ORIGINAL_WINDOW_HEIGHT / PAD_MOUSE_AREA_H;
+        state->position     = Point(this->padPointer.x * scaleX, this->padPointer.y * scaleY);
+        state->offset       = Point(this->padPointer.delta_x * scaleX, this->padPointer.delta_y * scaleY);
+        state->scroll       = Point(0, this->padPointer.wheel_delta_y / JOYCON_SCROLL_UNITS_PER_CLICK);
+        state->leftButton   = this->padPointer.buttons_cur & HidMouseButton_Left;
+        state->middleButton = this->padPointer.buttons_cur & HidMouseButton_Middle;
+        state->rightButton  = this->padPointer.buttons_cur & HidMouseButton_Right;
+        lastCursorPosition  = state->position;
+        return;
+    }
+#endif
     if (currentMouseState.attributes & HidMouseAttribute_IsConnected)
     {
         state->position     = Point(currentMouseState.x, currentMouseState.y);
@@ -371,13 +456,127 @@ void SwitchInputManager::runloopStart()
     handleControllerSensors();
 }
 
+#if defined(__SWITCH2__)
+void SwitchInputManager::exitPadMouseMode()
+{
+    if (!this->padMouseMode)
+        return;
+    this->padMouseMode      = false;
+    this->padMouseHasAnchor = false;
+    // Hand control back to the pads: the input type would otherwise stay
+    // TOUCH from the last mouse activity.
+    Application::setInputType(InputType::GAMEPAD);
+}
+
+bool SwitchInputManager::padMouseGripOk()
+{
+    // The Joy-Con mouse stands on its side rail: gravity runs along the
+    // face-plane horizontal axis. Read both Joy-Con handles directly.
+    auto readSixAxis = [](HidSixAxisSensorHandle handle) {
+        HidSixAxisSensorState s = { 0 };
+        hidGetSixAxisSensorStates(handle, &s, 1);
+        if (s.acceleration.x == 0.f && s.acceleration.y == 0.f && s.acceleration.z == -1.f)
+        {
+            // Stale default state: bind the applet resource user id to the
+            // hid service and retry.
+            u64 aruid = appletGetAppletResourceUserId();
+            serviceDispatchIn(hidsysGetServiceSession(), 500, aruid);
+            hidGetSixAxisSensorStates(handle, &s, 1);
+        }
+        return s;
+    };
+    const HidSixAxisSensorState left  = readSixAxis(this->m_six_axis_sensor_handle[2]);
+    const HidSixAxisSensorState right = readSixAxis(this->m_six_axis_sensor_handle[3]);
+    const float lx       = left.acceleration.x;
+    const float rx       = right.acceleration.x;
+    const bool leftGrip  = lx >= 0.85f && lx <= 1.15f;
+    const bool rightGrip = rx >= -1.15f && rx <= -0.85f;
+    return leftGrip || rightGrip;
+}
+#endif
+
 void SwitchInputManager::upToDateMouseState()
 {
     hidGetMouseStates(&currentMouseState, 1);
+#if defined(__SWITCH2__)
+    if (!this->padPointerReady)
+        return;
+
+    // Update the pointer from an owned pad so it does not depend on which
+    // pad updateUnifiedControllerState() refreshed this frame.
+    padUpdate(&this->padPointerPad);
+    padPointerUpdate(&this->padPointer, &this->padPointerPad);
+
+    if (!this->padPointer.active)
+    {
+        // No Joy-Con is acting as a pointer: back to the pads and require
+        // fresh travel before re-engaging.
+        this->exitPadMouseMode();
+        this->padMouseHasAnchor = false;
+        return;
+    }
+
+    const bool moved    = this->padPointer.delta_x != 0 || this->padPointer.delta_y != 0;
+    const bool scrolled = this->padPointer.wheel_delta_y != 0;
+    const bool buttons  = this->padPointer.buttons_cur != 0;
+
+    if (!this->padMouseHasAnchor)
+    {
+        this->padMouseAnchorX   = this->padPointer.x;
+        this->padMouseAnchorY   = this->padPointer.y;
+        this->padMouseHasAnchor = true;
+    }
+
+    const int netX = this->padPointer.x - this->padMouseAnchorX;
+    const int netY = this->padPointer.y - this->padMouseAnchorY;
+    const bool netMoved = moved
+        && (netX * netX + netY * netY >= PAD_MOUSE_MOVE_THRESHOLD * PAD_MOUSE_MOVE_THRESHOLD);
+    const bool gripOk = this->padMouseGripOk();
+
+    if (this->padMouseMode)
+    {
+        if (!gripOk)
+        {
+            this->exitPadMouseMode();
+        }
+        else if (netMoved || scrolled || buttons)
+        {
+            this->padMouseLastActive = getCPUTimeUsec();
+            if (netMoved)
+            {
+                this->padMouseAnchorX = this->padPointer.x;
+                this->padMouseAnchorY = this->padPointer.y;
+            }
+        }
+        else if (getCPUTimeUsec() - this->padMouseLastActive >= PAD_MOUSE_IDLE_USEC)
+        {
+            this->exitPadMouseMode();
+        }
+    }
+    else if ((netMoved || scrolled) && gripOk)
+    {
+        // Engage only after real travel or scroll, never a resting jitter or
+        // bare click.
+        this->padMouseMode       = true;
+        this->padMouseLastActive = getCPUTimeUsec();
+        this->padMouseAnchorX    = this->padPointer.x;
+        this->padMouseAnchorY    = this->padPointer.y;
+    }
+#endif
 }
 
 void SwitchInputManager::handleMouse()
 {
+#if defined(__SWITCH2__)
+    if (this->padMouseMode)
+    {
+        const float scaleX = (float)Application::ORIGINAL_WINDOW_WIDTH / PAD_MOUSE_AREA_W;
+        const float scaleY = (float)Application::ORIGINAL_WINDOW_HEIGHT / PAD_MOUSE_AREA_H;
+        getMouseCusorOffsetChanged()->fire(Point(this->padPointer.delta_x * scaleX, this->padPointer.delta_y * scaleY));
+        getMouseScrollOffsetChanged()->fire(Point(0, this->padPointer.wheel_delta_y / JOYCON_SCROLL_UNITS_PER_CLICK));
+        return;
+    }
+#endif
     if (currentMouseState.attributes & HidMouseAttribute_IsConnected)
     {
         getMouseCusorOffsetChanged()->fire(Point(currentMouseState.delta_x, currentMouseState.delta_y));
@@ -473,6 +672,19 @@ void SwitchInputManager::setPointerLock(bool lock)
 
 void SwitchInputManager::drawCursor(NVGcontext* vg)
 {
+#if defined(__SWITCH2__)
+    if (this->padMouseMode)
+    {
+        if (pointerLocked)
+            return;
+        const bool click = (this->padPointer.buttons_cur & (HidMouseButton_Left | HidMouseButton_Right)) != 0;
+        nvgBeginPath(vg);
+        nvgCircle(vg, lastCursorPosition.x, lastCursorPosition.y, 9.0f);
+        nvgFillColor(vg, nvgRGBA(255, 255, 255, click ? 191 : 128));
+        nvgFill(vg);
+        return;
+    }
+#endif
     initCursor(vg);
     if (!pointerLocked)
     {

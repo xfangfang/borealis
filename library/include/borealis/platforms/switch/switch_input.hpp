@@ -73,6 +73,24 @@ class SwitchInputManager : public InputManager
     u32 padsStyleSet[GAMEPADS_MAX];
     bool pointerLocked = false;
     HidMouseState currentMouseState;
+#if defined(__SWITCH2__)
+    static constexpr int PAD_MOUSE_AREA_W         = 1280;
+    static constexpr int PAD_MOUSE_AREA_H         = 720;
+    static constexpr int PAD_MOUSE_MOVE_THRESHOLD = 64;
+    static constexpr float JOYCON_SCROLL_UNITS_PER_CLICK = 120.0f;
+    static constexpr Time PAD_MOUSE_IDLE_USEC     = 3000000; // 3 s
+
+    PadState padPointerPad;
+    PadPointer padPointer{};
+    bool padPointerReady = false;
+    bool padMouseMode    = false;
+    bool padMouseHasAnchor = false;
+    int padMouseAnchorX = 0, padMouseAnchorY = 0;
+    Time padMouseLastActive = 0;
+
+    void exitPadMouseMode();
+    bool padMouseGripOk();
+#endif
     HidSixAxisSensorHandle m_six_axis_sensor_handle[4]; // All for player 1, player 2 not supported
 
     std::vector<bool> m_hid_keyboard_state;
