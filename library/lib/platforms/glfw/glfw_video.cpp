@@ -105,6 +105,14 @@ static GLFWmonitor* getAvailableMonitor(int index, int x, int y, int w, int h)
     return monitor;
 }
 
+static void glfwStoreWindowSize(GLFWwindow* window, int width, int height)
+{
+    float xScale = 1.0f, yScale = 1.0f;
+    glfwGetWindowContentScale(window, &xScale, &yScale);
+    VideoContext::sizeW = (uint32_t)(width / (xScale > 0.f ? xScale : 1.0f));
+    VideoContext::sizeH = (uint32_t)(height / (yScale > 0.f ? yScale : 1.0f));
+}
+
 static void glfwWindowFramebufferSizeCallback(GLFWwindow* window, int width, int height)
 {
     if (!width || !height)
@@ -121,8 +129,7 @@ static void glfwWindowFramebufferSizeCallback(GLFWwindow* window, int width, int
 
     if (!VideoContext::FULLSCREEN)
     {
-        VideoContext::sizeW = wWidth;
-        VideoContext::sizeH = wHeight;
+        glfwStoreWindowSize(window, wWidth, wHeight);
     }
 }
 
@@ -208,6 +215,9 @@ GLFWVideoContext::GLFWVideoContext(const std::string& windowTitle, uint32_t wind
 #ifdef GLFW_SOFT_FULLSCREEN
     glfwWindowHint(GLFW_SOFT_FULLSCREEN, 1);
 #endif
+#if defined(_WIN32) || defined(__linux__)
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
+#endif
 #endif
 
 // create window
@@ -262,32 +272,36 @@ GLFWVideoContext::GLFWVideoContext(const std::string& windowTitle, uint32_t wind
     // Set window position
     if (!VideoContext::FULLSCREEN)
     {
-        if (mode->width >= (int)windowWidth && mode->height >= (int)windowHeight)
+        // Work in physical pixels to match GLFW's Win32 window/monitor APIs.
+        float xScale = 1.0f, yScale = 1.0f;
+        glfwGetWindowContentScale(this->window, &xScale, &yScale);
+        if (xScale <= 0.f) xScale = 1.0f;
+        if (yScale <= 0.f) yScale = 1.0f;
+        int pixelWidth  = (int)(windowWidth * xScale);
+        int pixelHeight = (int)(windowHeight * yScale);
+
+        // Shrink the window to fit the monitor when it is too large
+        float scale = std::min((float)mode->width * 0.8f / pixelWidth,
+            (float)mode->height * 0.8f / pixelHeight);
+        if (scale < 1.0f)
         {
-            if (!std::isnan(windowX) && !std::isnan(windowY))
-            {
-                glfwSetWindowPos(this->window, (int)windowX, (int)windowY);
-            }
-            else
-            {
-                // When there is no specified window position, center the window
-                glfwSetWindowPos(this->window, (int)(mode->width - windowWidth) / 2,
-                    (int)(mode->height - windowHeight) / 2);
-            }
+            pixelWidth  = (int)(pixelWidth * scale);
+            pixelHeight = (int)(pixelHeight * scale);
+            windowWidth  = (uint32_t)(pixelWidth / xScale);
+            windowHeight = (uint32_t)(pixelHeight / yScale);
+            glfwSetWindowSize(this->window, pixelWidth, pixelHeight);
+            Logger::info("glfwShrinkWindow {}x{} scale {}", pixelWidth, pixelHeight, scale);
+        }
+
+        if (!std::isnan(windowX) && !std::isnan(windowY))
+        {
+            glfwSetWindowPos(this->window, (int)windowX, (int)windowY);
         }
         else
         {
-            // When the window size is too large, reduce the size and center it
-            float maxAllowedWidth  = (float)mode->width * 0.8f;
-            float maxAllowedHeight = (float)mode->height * 0.8f;
-            float scale     = std::min(maxAllowedWidth / (float)windowWidth, maxAllowedHeight / (float)windowHeight);
-            float newWidth  = (float)windowWidth * scale;
-            float newHeight = (float)windowHeight * scale;
-
-            glfwSetWindowSize(this->window, (int)newWidth, (int)newHeight);
-
-            glfwSetWindowPos(this->window, (mode->width - newWidth) / 2,
-                (mode->height - newHeight) / 2);
+            // When there is no specified window position, center the window
+            glfwSetWindowPos(this->window, (mode->width - pixelWidth) / 2,
+                (mode->height - pixelHeight) / 2);
         }
     }
 #endif
@@ -330,7 +344,7 @@ GLFWVideoContext::GLFWVideoContext(const std::string& windowTitle, uint32_t wind
     glfwGetFramebufferSize(window, &width, &height);
     int wWidth, wHeight;
     glfwGetWindowSize(window, &wWidth, &wHeight);
-    this->render->onFramebufferResized(width, height);
+    this->onFramebufferResized(wWidth, wHeight, width, height);
     Application::setWindowSize(wWidth, wHeight);
 
     int xPos, yPos;
@@ -339,8 +353,7 @@ GLFWVideoContext::GLFWVideoContext(const std::string& windowTitle, uint32_t wind
 
     if (!VideoContext::FULLSCREEN)
     {
-        VideoContext::sizeW = wWidth;
-        VideoContext::sizeH = wHeight;
+        glfwStoreWindowSize(window, wWidth, wHeight);
         VideoContext::posX  = (float)xPos;
         VideoContext::posY  = (float)yPos;
     }
