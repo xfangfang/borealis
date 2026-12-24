@@ -301,11 +301,6 @@ CDescriptorSet<4096U> *SwitchVideoContext::getImageDescriptor() { return rendere
 
 int SwitchVideoContext::allocateImageIndex() { return renderer->AllocateImageIndex(); }
 
-void SwitchVideoContext::queueWaitFence(DkFence* fence)
-{
-    dkQueueWaitFence(this->queue, fence);
-}
-
 void SwitchVideoContext::queueSignalFence(DkFence* fence, bool flash)
 {
     dkQueueSignalFence(this->queue, fence, flash);
@@ -315,5 +310,7 @@ void SwitchVideoContext::queueFlush()
 {
     dkQueueFlush(this->queue);
 }
+
+int SwitchVideoContext::getImageSlot() { return this->imageSlot; }
 
 } // namespace brls

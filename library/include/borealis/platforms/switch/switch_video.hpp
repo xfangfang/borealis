@@ -61,11 +61,11 @@ class SwitchVideoContext : public VideoContext
 
     int allocateImageIndex();
 
-    void queueWaitFence(DkFence* fence);
-
     void queueSignalFence(DkFence* fence, bool flash = false);
 
     void queueFlush();
+
+    int getImageSlot();
 
   private:
     _LibNXEvent defaultDisplayResolutionChangeEvent;
